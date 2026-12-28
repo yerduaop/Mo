@@ -29,11 +29,48 @@ const idb = new Promise((res, rej) => {
 });
 const kv = {
   get: k => idb.then(d => new Promise((res, rej) => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); })),
+  del: k => idb.then(d => new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').delete(k); t.oncomplete = res; t.onerror = () => rej(t.error); })),
   set: (k, v) => idb.then(d => new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); })),
 };
 const VIDE = () => ({tx: [], accounts: [], fixes: {}, mrules: {}, budgets: {}, cfg: {}, source: null, lastSync: null});
 let S = VIDE();
-const save = () => kv.set('state', S);
+
+// ───────────────────────────── code de verrouillage : les données sont chiffrées (AES-256-GCM)
+// avec une clé dérivée du code (PBKDF2). Sans le code, le contenu stocké est illisible.
+let KEY = null, SALT = null, LOCKED = false, tryUnlock = null;
+const ITER = 600000;
+async function deriveKey(code, salt, iter = ITER) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256'}, base, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
+}
+async function save() {
+  if (!KEY) return kv.set('state', S);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, KEY, new TextEncoder().encode(JSON.stringify(S)));
+  return kv.set('state', {locked: true, salt: SALT, iv, ct, iter: ITER});
+}
+function unlockScreen(raw) {
+  LOCKED = true; document.body.classList.add('locked');
+  $('#view').innerHTML = `<div class="card empty"><h2>🔒 Mon argent</h2>
+    <label for="code">Code de verrouillage</label><input id="code" type="password" autocomplete="off" autofocus>
+    <button class="btn" data-act="unlock">Déverrouiller</button>
+    <button class="btn danger" data-act="forgot">Code oublié ? Tout effacer</button></div>`;
+  return new Promise(resolve => {
+    tryUnlock = async code => {
+      let state;
+      try {
+        const key = await deriveKey(code, raw.salt, raw.iter);
+        state = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: raw.iv}, key, raw.ct)));
+        KEY = key; SALT = raw.salt;
+      } catch (e) { $('#code').value = ''; throw new Error('Code incorrect.'); }
+      LOCKED = false; tryUnlock = null; document.body.classList.remove('locked'); resolve(state);
+    };
+  });
+}
+let hiddenAt = 0;                       // re-verrouillage après 2 minutes en arrière-plan
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now(); else if (KEY && hiddenAt && Date.now() - hiddenAt > 120000) location.reload();
+});
 
 // ───────────────────────────── catégorisation (équivalent de la couche "silver")
 const norm = s => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -282,6 +319,12 @@ function openSettings() {
       <label>Client secret</label><input id="sec" type="password" autocomplete="off">
       <p class="mut">Le secret sert une seule fois à créer ton jeton d'accès (lecture seule) ; il n'est pas conservé.</p>
       <button class="btn" data-act="link">Relier ma banque</button>`}
+    <h2 style="margin-top:18px">Sécurité</h2>
+    ${KEY ? `<p class="mut">🔒 Tes données sont chiffrées avec ton code.</p>
+      <button class="btn sec" data-act="lock">Verrouiller maintenant</button>
+      <button class="btn sec" data-act="setCode">Changer le code</button>
+      <button class="btn danger" data-act="noCode">Retirer le code</button>`
+    : `<button class="btn sec" data-act="setCode">🔒 Protéger par un code</button>`}
     <h2 style="margin-top:18px">Mes données</h2>
     ${reel ? '' : `<button class="btn sec" data-act="demo">Charger des données fictives</button>`}
     <button class="btn sec" data-act="export">Exporter une sauvegarde</button>
@@ -402,14 +445,32 @@ async function act(name, el) {
     case 'manage': await webview('manage'); break;
     case 'sync': { el.disabled = true; el.textContent = 'Synchronisation…';
       try { const n = await sync(); closeSheet(); render(); toast(`${n} opérations récupérées`); } finally { el.disabled = false; el.textContent = '🔄 Synchroniser ma banque'; } break; }
+    case 'unlock': el.disabled = true; try { await tryUnlock($('#code').value); } finally { el.disabled = false; } break;
+    case 'forgot': if (confirm('Effacer définitivement toutes les données de ce téléphone ? Sans sauvegarde, elles seront perdues.')) { await kv.del('state'); location.reload(); } break;
+    case 'lock': location.reload(); break;
+    case 'setCode': sheet(`<h2>Code de verrouillage</h2>
+      <p class="mut">Il sera demandé à chaque ouverture et sert à chiffrer tes données. 6 caractères minimum ; plus il est long, plus il protège.
+      <b>Code oublié = données perdues</b> (sauf sauvegarde exportée).</p>
+      <label for="c1">Nouveau code</label><input id="c1" type="password" autocomplete="new-password">
+      <label for="c2">Confirmer</label><input id="c2" type="password" autocomplete="new-password">
+      <button class="btn" data-act="saveCode">Activer</button><button class="btn sec" data-act="settings">Annuler</button>`); break;
+    case 'saveCode': {
+      const c1 = $('#c1').value, c2 = $('#c2').value;
+      if (c1.length < 6) throw new Error('Choisis au moins 6 caractères.');
+      if (c1 !== c2) throw new Error('Les deux codes ne correspondent pas.');
+      el.disabled = true; SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(c1, SALT);
+      await save(); closeSheet(); toast('Code activé : tes données sont chiffrées'); break;
+    }
+    case 'noCode': if (confirm('Retirer le code ? Tes données ne seront plus chiffrées par l\'appli.')) { KEY = SALT = null; await save(); openSettings(); } break;
     case 'export': await exporter(); break;
     case 'import': $('#file').click(); break;
-    case 'wipe': if (confirm('Effacer toutes les données et la liaison bancaire de ce téléphone ?')) { S = VIDE(); UI.plan = null; await save(); closeSheet(); render(); } break;
+    case 'wipe': if (confirm('Effacer toutes les données et la liaison bancaire de ce téléphone ?')) { S = VIDE(); KEY = SALT = null; UI.plan = null; await save(); closeSheet(); render(); } break;
   }
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) { if (e.target.id === 'sheet-bg') closeSheet(); return; }
   const d = b.dataset;
+  if (LOCKED && !['unlock', 'forgot'].includes(d.act)) return;
   const run = p => Promise.resolve(p).catch(err => toast(err.message || String(err), 6000));
   if (b.id === 'prev' || b.id === 'next') { UI.mo = D.list[D.list.indexOf(UI.mo) + (b.id === 'next' ? 1 : -1)] || UI.mo; render(); }
   else if (b.id === 'gear') openSettings();
@@ -425,11 +486,14 @@ document.addEventListener('input', e => {
   if (e.target.dataset.plan) { UI.plan[e.target.dataset.plan] = Math.max(0, parseFloat(e.target.value.replace(',', '.')) || 0); majPlan(); }
   if (e.target.id === 'q') { const q = norm(e.target.value); $('#liste').innerHTML = D.tx.filter(t => UI.liste.ids.includes(t.id) && norm(t.label).includes(q)).map(ligneTx).join(''); }
 });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'code') $('[data-act="unlock"]').click(); });
 document.addEventListener('change', e => { if (e.target.id === 'file' && e.target.files[0]) importer(e.target.files[0]).then(() => { closeSheet(); render(); toast('Sauvegarde restaurée'); }).catch(err => toast(err.message, 6000)); });
 
 // ───────────────────────────── démarrage
 (async () => {
-  S = {...VIDE(), ...(await kv.get('state') || {})};
+  let raw = await kv.get('state');
+  if (raw && raw.locked) raw = await unlockScreen(raw);          // attend le bon code
+  S = {...VIDE(), ...(raw || {})};
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   // retour de la page Powens après validation dans l'appli bancaire

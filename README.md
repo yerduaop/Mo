@@ -45,6 +45,9 @@ La DSP2 impose de re-valider l'accès environ tous les 180 jours : ⚙︎ → G�
 
 - **Sauvegarde** : supprimer l'icône de l'écran d'accueil efface les données. ⚙︎ → Exporter une sauvegarde
   (le jeton Powens n'est jamais inclus dans le fichier).
+- **Code de verrouillage** : ⚙︎ → Protéger par un code. Les données stockées (opérations, budget, jeton Powens) sont alors
+  chiffrées en AES-256 avec une clé dérivée du code ; il est demandé à l'ouverture et après 2 minutes en arrière-plan.
+  Code oublié = données perdues, sauf sauvegarde. Attention : le fichier de sauvegarde exporté, lui, n'est pas chiffré.
 - **Sécurité** : le jeton Powens (lecture seule, aucun virement possible) est stocké dans l'appli ;
   la protection est celle de ton iPhone (code / Face ID). Une politique CSP limite les appels réseau à `*.biapi.pro`.
 - **Catégories** : touche une opération pour changer son thème ; « Appliquer à toutes les opérations… » crée une règle durable.
