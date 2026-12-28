@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://*.biapi.pro; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>Mon argent</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f3a5f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mon argent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <button id="prev" aria-label="Mois précédent">‹</button>
+  <h1 id="mois">Mon argent</h1>
+  <button id="next" aria-label="Mois suivant">›</button>
+  <button id="gear" aria-label="Réglages">⚙︎</button>
+</header>
+<main id="view"></main>
+<nav id="tabs">
+  <button data-tab="home" class="on"><span>🏠</span>Accueil</button>
+  <button data-tab="days"><span>📅</span>Jours</button>
+  <button data-tab="cats"><span>🏷️</span>Thèmes</button>
+  <button data-tab="subs"><span>🔁</span>Abos</button>
+  <button data-tab="plan"><span>🎯</span>Budget</button>
+</nav>
+<div id="sheet" hidden><div id="sheet-bg"></div><section id="sheet-body"></section></div>
+<div id="toast" hidden></div>
+<script src="rules.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
